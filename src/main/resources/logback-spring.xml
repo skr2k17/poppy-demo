@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  POPPY 1.0 trace logging
+
+  Two sinks, both fed by plain SLF4J calls:
+
+  1. CONSOLE  - human-readable. Every line carries the five POPPY MDC attributes so the
+                end-to-end flow can be followed by eye:
+                  traceId, sessionId, sourceAgent, targetSystem, poppyProtocolPhase
+  2. JSON_FILE - structured JSON (Logstash layout, one object per line) at logs/poppy-trace.jsonl.
+                MDC keys become top-level JSON fields for automated trace analysis (jq, ELK, Loki...).
+
+  Run with the "json-console" profile to emit JSON on the console as well:
+      ./mvnw spring-boot:run -Dspring-boot.run.profiles=json-console
+-->
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+    <springProperty scope="context" name="LOG_FILE" source="logging.file.name" defaultValue="logs/poppy-trace.jsonl"/>
+
+    <property name="POPPY_CONSOLE_PATTERN"
+              value="%clr(%d{HH:mm:ss.SSS}){faint} %clr(%5level) %clr([%-8.-8X{traceId:-}|%-13.-13X{sessionId:-}]){magenta} %clr(%-19.-19X{sourceAgent:-} → %-22.-22X{targetSystem:-}){cyan} %clr(%-22.22X{poppyProtocolPhase:-}){yellow} %m%n%wEx"/>
+
+    <appender name="JSON_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_FILE}</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_FILE}.%d{yyyy-MM-dd}.%i.gz</fileNamePattern>
+            <maxFileSize>20MB</maxFileSize>
+            <maxHistory>7</maxHistory>
+        </rollingPolicy>
+        <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+            <format>logstash</format>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- Keep framework noise out of the protocol trace -->
+    <logger name="org.springframework" level="WARN"/>
+    <logger name="org.apache" level="WARN"/>
+    <logger name="org.hibernate.validator" level="WARN"/>
+    <logger name="com.museatlas.poppy" level="INFO"/>
+
+    <springProfile name="!json-console">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder>
+                <pattern>${POPPY_CONSOLE_PATTERN}</pattern>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+            <appender-ref ref="JSON_FILE"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="json-console">
+        <appender name="JSON_CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder class="org.springframework.boot.logging.logback.StructuredLogEncoder">
+                <format>logstash</format>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="JSON_CONSOLE"/>
+            <appender-ref ref="JSON_FILE"/>
+        </root>
+    </springProfile>
+</configuration>

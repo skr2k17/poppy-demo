@@ -1,0 +1,62 @@
+spring:
+  application:
+    name: muse-atlas-poppy-demo
+  main:
+    banner-mode: off
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  file:
+    # Structured JSON trace log (one JSON object per line). See logback-spring.xml.
+    name: logs/poppy-trace.jsonl
+
+poppy:
+  version: "1.0"
+
+  # ---------------------------------------------------------------------------
+  # Demo runner
+  # ---------------------------------------------------------------------------
+  demo:
+    auto-run: true            # run all three scenarios once the server is ready
+    exit-after-run: false     # keep serving so traces can be inspected via /api/traces
+    user-goal: "Plan a 3-day cultural trip to Lisbon in March and book dinner after a museum visit"
+
+  # ---------------------------------------------------------------------------
+  # Simulated POPPY Identity Provider (OAuth 2.0 + OIDC + RFC 8693 token exchange)
+  # ---------------------------------------------------------------------------
+  auth:
+    issuer: "https://idp.poppy.local"
+    access-token-ttl: 10m
+    exchanged-token-ttl: 5m
+    demo-user:
+      subject: "user:alex.rivera"
+      name: "Alex Rivera"
+      email: "alex.rivera@example.com"
+    clients:
+      muse-atlas:
+        secret: "muse-atlas-secret"
+        redirect-uri: "http://localhost/agents/muse-atlas/oidc/callback"
+        grant-types: [authorization_code, client_credentials, "urn:ietf:params:oauth:grant-type:token-exchange"]
+        scopes: [openid, profile, email, "poppy:agent", "poppy:delegate",
+                 "mcp:tools.read", "mcp:tools.execute", "mcp:resources.read", "mcp:prompts.read",
+                 "web:browse", "web:interact",
+                 "a2a:discover", "a2a:handshake", "a2a:message", "a2a:delegate"]
+        audiences: ["mcp://atlas-knowledge", "https://lisbon-museums.example", "agent://orion-concierge"]
+      atlas-knowledge-mcp:
+        secret: "atlas-knowledge-secret"
+        grant-types: [client_credentials]
+        scopes: ["poppy:agent", "mcp:sampling.callback"]
+        audiences: ["agent://muse-atlas"]
+      orion-concierge:
+        secret: "orion-secret"
+        grant-types: [client_credentials]
+        scopes: ["poppy:agent"]
+        audiences: ["agent://muse-atlas"]
