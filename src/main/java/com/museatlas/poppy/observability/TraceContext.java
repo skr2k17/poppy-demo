@@ -26,8 +26,14 @@ public final class TraceContext {
     public static final String SOURCE_AGENT = "sourceAgent";
     public static final String TARGET_SYSTEM = "targetSystem";
     public static final String PHASE = "poppyProtocolPhase";
+    /** The HTTP exchange in flight (see {@link HttpExchangeRecorder}); absent between calls. */
+    public static final String EXCHANGE_ID = "exchangeId";
 
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    public static String exchangeId() {
+        return MDC.get(EXCHANGE_ID);
+    }
     private static final HexFormat HEX = HexFormat.of();
 
     private TraceContext() {

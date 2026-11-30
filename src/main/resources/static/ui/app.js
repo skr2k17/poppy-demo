@@ -173,6 +173,7 @@
   const emptyView = () => ({
     report: null, session: null, events: [], stageRanges: {}, cursor: 0, selected: null, t0: 0,
     seenWallet: new Set(), seenMemory: new Set(),
+    exchanges: new Map(), exchangeList: [], // recorded HTTP exchanges for this run, by id and by start time
   });
   const views = Object.fromEntries(FLOW_KEYS.map((k) => [k, emptyView()]));
   const ui = {
@@ -181,6 +182,7 @@
     domains: new Set(["auth", "mcp", "web", "a2a", "core"]),
     narration: false,
     running: false,
+    httpTab: "request", // which part of the HTTP call the inspector shows: request | response | cookies
   };
   const flow = () => FLOWS[ui.tab];
   const view = () => views[ui.tab];
@@ -291,6 +293,13 @@
       api(`/api/sessions/${encodeURIComponent(report.sessionId)}`),
       ...traceIds.map((t) => api(`/api/traces/${encodeURIComponent(t)}`)),
     ]);
+    // Wire-level copies of each HTTP call. Servers built before this feature return 404: show the run without them.
+    const exchangeLists = await Promise.all(traceIds.map((t) =>
+      api(`/api/traces/${encodeURIComponent(t)}/exchanges`).catch(() => [])));
+    const exchangeList = exchangeLists.flat()
+      .map((x) => Object.assign(x, { _ts: Date.parse(x.startedAt) }))
+      .sort((a, b) => a._ts - b._ts);
+    const exchanges = new Map(exchangeList.map((x) => [x.id, x]));
     const stageOfTrace = { [report.bootstrapTraceId]: "BOOT" };
     report.scenarios.forEach((s) => { stageOfTrace[s.traceId] = s.channel; });
 
@@ -312,6 +321,7 @@
 
     views[tab] = Object.assign(emptyView(), {
       report, session, events, stageRanges: ranges, t0: events.length ? events[0].ts : 0,
+      exchanges, exchangeList,
     });
   }
 
@@ -715,7 +725,9 @@
     box.append(head, el("h3", null, title));
     box.append(el("p", "explain", PHASE_INFO[e.phase] || ""));
     box.append(el("pre", "raw", e.text));
+    renderHttp(box, e);
 
+    box.append(el("h4", "section", "Log attributes"));
     const dl = el("dl", "facts");
     const add = (k, val, hl) => { dl.append(el("dt", null, k), el("dd", hl ? "hl" : null, val)); };
     add("time", `+${e.ts - v.t0} ms`);
@@ -727,6 +739,196 @@
       add(k, truncate(String(val), 400), k === "keyFingerprint" || k === "act" || k === "aud");
     });
     box.append(dl);
+  }
+
+  // ------------------------------------------------------------------ HTTP call (request, response, cookies)
+
+  const JWT_RE = /eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.(?:‹signature hidden›|[A-Za-z0-9_-]+)/g;
+
+  function headerValue(headers, name) {
+    const key = Object.keys(headers || {}).find((k) => k.toLowerCase() === name.toLowerCase());
+    return key ? headers[key][0] : null;
+  }
+
+  function decodeJwt(token) {
+    try {
+      const part = (i) => {
+        const s = token.split(".")[i].replace(/-/g, "+").replace(/_/g, "/");
+        const bin = atob(s + "=".repeat((4 - (s.length % 4)) % 4));
+        return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+      };
+      return { header: part(0), claims: part(1) };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * The HTTP exchange a step belongs to.
+   * - Logged during the call: linked by exchangeId.
+   * - A protocol client's "→ …" line is written just before its HTTP call starts, and its "← …" line just after
+   *   the call returns, so neither carries the id: take the next (or previous) call between the same two systems.
+   * - Anything else made no call: show the most recent call before it, labelled as such.
+   */
+  function exchangeFor(e) {
+    const v = view();
+    if (e.exchangeId && v.exchanges.has(e.exchangeId)) return { x: v.exchanges.get(e.exchangeId), relation: "during" };
+    const sameHop = (x) => canonical(x.caller) === canonical(e.sourceAgent) && canonical(x.target) === canonical(e.targetSystem);
+    if (e.kind === "req") {
+      const next = v.exchangeList.find((x) => x._ts >= e.ts && sameHop(x));
+      if (next && next._ts - e.ts < 2000) return { x: next, relation: "sends" };
+    }
+    let prev = null, prevHop = null;
+    for (const x of v.exchangeList) {
+      if (x._ts > e.ts) break;
+      prev = x;
+      if (sameHop(x)) prevHop = x;
+    }
+    if (e.kind === "res" && prevHop) return { x: prevHop, relation: "receives" };
+    return { x: prev, relation: "none" };
+  }
+
+  function kvTable(rows) {
+    const table = el("table", "kv");
+    const body = el("tbody");
+    rows.forEach(([k, val]) => {
+      const tr = el("tr");
+      tr.append(el("th", null, k), el("td", null, val));
+      body.append(tr);
+    });
+    table.append(body);
+    return table;
+  }
+
+  function headersBlock(headers) {
+    const rows = [];
+    Object.entries(headers || {}).forEach(([name, values]) => values.forEach((val) => rows.push([name, val])));
+    if (!rows.length) return el("p", "none", "No headers.");
+    return kvTable(rows);
+  }
+
+  function tokensBlock(texts) {
+    const found = new Set();
+    texts.forEach((t) => (String(t || "").match(JWT_RE) || []).forEach((tok) => found.add(tok)));
+    if (!found.size) return null;
+    const wrap = el("div", "tokens");
+    found.forEach((tok) => {
+      const d = decodeJwt(tok);
+      if (!d) return;
+      const det = el("details", "claims");
+      const sum = el("summary", null, `Decoded token · aud ${[].concat(d.claims.aud || "—").join(", ")}`);
+      det.append(sum, el("pre", "body", JSON.stringify({ header: d.header, claims: d.claims }, null, 2)));
+      wrap.append(det);
+    });
+    return wrap.childNodes.length ? wrap : null;
+  }
+
+  function bodyBlock(msg) {
+    if (!msg || !msg.body) return el("p", "none", msg && msg.bodyBytes ? `${msg.bodyBytes} bytes (not text).` : "No body.");
+    const type = (headerValue(msg.headers, "content-type") || "").toLowerCase();
+    const frag = document.createDocumentFragment();
+    let shown = false;
+    if (type.includes("json") || /^[[{]/.test(msg.body.trim())) {
+      try {
+        frag.append(el("pre", "body", JSON.stringify(JSON.parse(msg.body), null, 2)));
+        shown = true;
+      } catch (_) { /* not valid JSON (for example truncated): show as text */ }
+    }
+    if (!shown && type.includes("x-www-form-urlencoded")) {
+      frag.append(kvTable([...new URLSearchParams(msg.body).entries()]));
+      shown = true;
+    }
+    if (!shown) frag.append(el("pre", "body", msg.body));
+    const meta = `${type || "no content type"} · ${msg.bodyBytes} bytes${msg.bodyTruncated ? " · truncated for display" : ""}`;
+    frag.append(el("p", "meta", meta));
+    return frag;
+  }
+
+  function renderHttp(box, e) {
+    const section = el("section", "http");
+    section.append(el("h4", "section", "HTTP call"));
+    const { x, relation } = exchangeFor(e);
+    const v = view();
+    if (!v.exchangeList.length) {
+      section.append(el("p", "none", v.events.length
+        ? "This server doesn't record HTTP messages yet. Restart it with the latest build to see requests and responses."
+        : "No run yet."));
+      box.append(section);
+      return;
+    }
+    if (!x) {
+      section.append(el("p", "none", "No HTTP call had been made yet at this point in the run."));
+      box.append(section);
+      return;
+    }
+    const where = ALL_LANES[e.owner] ? ALL_LANES[e.owner].label : e.owner;
+    const context = {
+      sends: "This step sends the request below.",
+      receives: "This step reads the response below.",
+      // Written by the caller during its own call: the interceptor's "→ POST …" / "← 200 …" lines.
+      during: e.owner === canonical(x.caller) && e.kind === "req" ? "This step sends the request below."
+        : e.owner === canonical(x.caller) && e.kind === "res" ? "This step receives the response below."
+        : e.owner === canonical(x.caller) ? `Logged by ${where} while its call below was in progress.`
+        : `Logged by ${where} while handling the call below.`,
+      none: `This step made no HTTP call: it happened inside ${where}. Showing the most recent call before it.`,
+    }[relation];
+    section.append(el("p", `context${relation === "none" ? " muted" : ""}`, context));
+
+    const path = x.url.replace(/^https?:\/\/[^/]+/, "");
+    const summary = el("div", "call");
+    const line = el("div", "call-line");
+    line.append(el("span", "method", x.method), el("span", "path", path));
+    const status = x.status == null ? "no response" : `${x.status}${x.statusText ? " " + x.statusText : ""}`;
+    line.append(el("span", `status ${x.status == null || x.status >= 400 ? "bad" : "ok"}`, status));
+    summary.append(line);
+    const callerLabel = ALL_LANES[canonical(x.caller)] ? ALL_LANES[canonical(x.caller)].label : x.caller;
+    const targetLabel = ALL_LANES[canonical(x.target)] ? ALL_LANES[canonical(x.target)].label : x.target;
+    summary.append(el("div", "call-meta",
+      `${callerLabel} → ${targetLabel} · ${x.durationMs} ms · ${x.id}${x.parentId ? ` · made while handling ${x.parentId}` : ""}`));
+    if (x.error) summary.append(el("p", "error", x.error));
+    section.append(summary);
+
+    const cookies = x.cookies || [];
+    const tabs = el("div", "subtabs");
+    tabs.setAttribute("role", "tablist");
+    const parts = [["request", "Request"], ["response", "Response"], ["cookies", `Cookies (${cookies.length})`]];
+    parts.forEach(([key, label]) => {
+      const b = el("button", "subtab", label);
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(ui.httpTab === key));
+      b.addEventListener("click", () => { ui.httpTab = key; renderInspector(); });
+      tabs.append(b);
+    });
+    section.append(tabs);
+
+    const pane = el("div", "subpane");
+    if (ui.httpTab === "request") {
+      pane.append(el("p", "url", `${x.method} ${x.url}`));
+      pane.append(el("h5", null, "Headers"), headersBlock(x.request.headers));
+      pane.append(el("h5", null, "Body"), bodyBlock(x.request));
+      const toks = tokensBlock([...Object.values(x.request.headers || {}).flat(), x.request.body]);
+      if (toks) pane.append(el("h5", null, "Tokens in this request"), toks);
+    } else if (ui.httpTab === "response") {
+      if (!x.response) {
+        pane.append(el("p", "none", x.error ? "No response: the call failed." : "No response recorded."));
+      } else {
+        pane.append(el("p", "url", `HTTP ${status}`));
+        pane.append(el("h5", null, "Headers"), headersBlock(x.response.headers));
+        pane.append(el("h5", null, "Body"), bodyBlock(x.response));
+        const toks = tokensBlock([...Object.values(x.response.headers || {}).flat(), x.response.body]);
+        if (toks) pane.append(el("h5", null, "Tokens in this response"), toks);
+      }
+    } else if (!cookies.length) {
+      pane.append(el("p", "none", "No cookies were sent or set on this call. POPPY systems authenticate each "
+        + "request with a bearer token or client credentials, not cookies."));
+    } else {
+      pane.append(kvTable(cookies.map((c) => [`${c.direction === "sent" ? "Sent" : "Set"} · ${c.name}`,
+        c.value + (c.attributes ? `  (${c.attributes})` : "")])));
+    }
+    section.append(pane);
+    section.append(el("p", "meta", "Token signatures and client secrets are hidden in these copies; claims stay readable."));
+    box.append(section);
   }
 
   const revealedEvents = () => view().events.slice(0, view().cursor);

@@ -21,6 +21,9 @@ public final class PoppyHeaders {
     public static final String MCP_SESSION_ID = "Mcp-Session-Id";
     public static final String MCP_PROTOCOL_VERSION = "MCP-Protocol-Version";
 
+    /** Id of one HTTP exchange, so both sides' log lines can be tied to the recorded wire messages. */
+    public static final String EXCHANGE_ID = "Poppy-Exchange-Id";
+
     public static final String POPPY_VERSION = "1.0";
 
     private PoppyHeaders() {

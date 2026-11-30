@@ -1,5 +1,6 @@
 package com.museatlas.poppy.transport;
 
+import com.museatlas.poppy.observability.HttpExchangeRecorder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -16,7 +17,7 @@ public class TransportConfig {
      * MCP server → agent callbacks). Redirects are not followed so OAuth redirects are observable.
      */
     @Bean
-    RestClient poppyRestClient() {
+    RestClient poppyRestClient(HttpExchangeRecorder exchangeRecorder) {
         HttpClient httpClient = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .connectTimeout(Duration.ofSeconds(5))
@@ -25,7 +26,7 @@ public class TransportConfig {
         factory.setReadTimeout(Duration.ofSeconds(15));
         return RestClient.builder()
                 .requestFactory(factory)
-                .requestInterceptor(new PoppyClientInterceptor())
+                .requestInterceptor(new PoppyClientInterceptor(exchangeRecorder))
                 .build();
     }
 }

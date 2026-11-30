@@ -87,7 +87,18 @@ With the server running, open **http://localhost:8080/** in a browser. There is 
   its own steps, for example *Handshake → Delegate → Track & collect* for A2A. Click a card to jump to it.
 - **The timeline** has one row per logged event and one lane per system. A solid arrow is a request, a
   dashed arrow is its response, and a dot is something a system did internally.
-- **Click a row** to see what that step means, its raw log line and its structured fields.
+- **Click a row** to see what that step means, its raw log line, the **HTTP call** behind it and its
+  structured fields. The HTTP call has three tabs:
+  - **Request:** URL, every header, and the body. JSON is pretty-printed and forms are shown as fields.
+  - **Response:** status, every header, and the body.
+  - **Cookies:** anything sent or set. POPPY uses bearer tokens, so this is normally empty and says so.
+
+  Any JWT in a header or body can be expanded to show its decoded header and claims. A line saying how the
+  step relates to the call tells you which case you're looking at:
+  - it sends the request
+  - it reads the response
+  - another system logged it while handling the call
+  - it made no call, in which case the most recent call before it is shown
 - **The side panels** show the session state machine, the tokens issued so far, and context memory with
   where each fact came from.
 - **Controls:** play, pause and step, or use the keyboard (Space, ←, →, and ← → on the tabs). The
@@ -106,6 +117,19 @@ external downloads.
 | `POST /api/demo/run/{flow}` | one flow only: `mcp`, `web` or `a2a` (400 for anything else) |
 
 Both take an optional body, `{"goal": "…"}`, up to 300 characters.
+
+**How the HTTP calls are captured.** All outbound traffic goes through one `RestClient`.
+`PoppyClientInterceptor` gives each call an id: it's sent as the `Poppy-Exchange-Id` header and also set
+as the `exchangeId` MDC value on both sides. It keeps a copy of the full exchange in
+`HttpExchangeRecorder`, which holds the last 3,000 exchanges in memory with bodies capped at 32 KB.
+Every trace event records the `exchangeId` in flight, and `GET /api/traces/{traceId}/exchanges` returns
+that trace's calls.
+
+**What the copies hide.** These copies are served by the unauthenticated `/api`, so the recorder hides
+anything that could be reused. That means JWT signatures, the secret half of HTTP Basic credentials and
+`client_secret` form fields. JWT headers and claims stay readable, and the real traffic is unchanged.
+One-time values such as the authorization code, PKCE verifier and booking form token are shown as-is,
+because they are already used up when the call completes.
 
 ### 1.5 Other ways to run
 
@@ -340,6 +364,8 @@ curl -s -X POST localhost:8080/api/demo/run | jq '{success, scenarios: [.scenari
 | `GET /api/traces/{traceId}` | The full ordered event timeline for one trace |
 | `GET /api/traces/{traceId}?phase=A2A_HANDSHAKE` | Filter by phase |
 | `GET /api/traces/{traceId}?system=orion-concierge` | Filter by system (as source or target) |
+| `GET /api/traces/{traceId}/exchanges` | Every HTTP call in the trace: method, URL, headers, bodies, status, cookies, timing (secrets masked) |
+| `GET /api/exchanges/{exchangeId}` | One HTTP call, by the `exchangeId` found on trace events |
 | `GET /api/sessions` / `GET /api/sessions/{id}` | Session state, transition history, negotiated capabilities, token audiences, context memory with sources |
 | `POST /api/demo/run` / `GET /api/demo/report` | Re-run all scenarios in a new session / fetch the last report |
 | `POST /api/demo/run/{flow}` | Run one flow (`mcp`, `web` or `a2a`) after login, in a new session |

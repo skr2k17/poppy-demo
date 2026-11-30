@@ -86,7 +86,8 @@ public class TraceRecorder {
                 mdc.get(TraceContext.TARGET_SYSTEM),
                 mdc.get(TraceContext.PHASE),
                 event.getFormattedMessage(),
-                attributes);
+                attributes,
+                mdc.get(TraceContext.EXCHANGE_ID));
         traces.computeIfAbsent(traceId, id -> Collections.synchronizedList(new ArrayList<>())).add(traceEvent);
     }
 
@@ -126,7 +127,9 @@ public class TraceRecorder {
 
     public record TraceEvent(Instant timestamp, String level, String logger, String thread,
                              String traceId, String sessionId, String sourceAgent, String targetSystem,
-                             String phase, String message, Map<String, Object> attributes) {
+                             String phase, String message, Map<String, Object> attributes,
+                             /* HTTP exchange in flight when this was logged, or null (see HttpExchangeRecorder) */
+                             String exchangeId) {
     }
 
     public record TraceSummary(String traceId, String sessionId, int eventCount,

@@ -60,6 +60,12 @@ public class PoppyTraceFilter extends OncePerRequestFilter {
             MDC.put(TraceContext.SOURCE_AGENT, source == null ? "external-client" : source);
             MDC.put(TraceContext.TARGET_SYSTEM, systemFor(request.getRequestURI()));
             putIfPresent(TraceContext.PHASE, request.getHeader(PoppyHeaders.PHASE));
+            String exchangeId = request.getHeader(PoppyHeaders.EXCHANGE_ID);
+            if (exchangeId != null && exchangeId.matches("x-[0-9a-f]{10}")) {
+                MDC.put(TraceContext.EXCHANGE_ID, exchangeId);
+            } else {
+                MDC.remove(TraceContext.EXCHANGE_ID);
+            }
             response.setHeader(PoppyHeaders.TRACE_ID, traceId);
             chain.doFilter(request, response);
         } finally {
@@ -77,7 +83,7 @@ public class PoppyTraceFilter extends OncePerRequestFilter {
         }
     }
 
-    static String systemFor(String path) {
+    public static String systemFor(String path) {
         for (Map.Entry<String, String> entry : SYSTEMS.entrySet()) {
             if (path.startsWith(entry.getKey())) {
                 return entry.getValue();
