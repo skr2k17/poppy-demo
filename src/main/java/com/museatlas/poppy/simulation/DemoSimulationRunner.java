@@ -17,11 +17,15 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import com.museatlas.poppy.core.Channel;
+
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Executes the three POPPY flows sequentially, in one Muse Atlas session:
@@ -54,10 +58,14 @@ public class DemoSimulationRunner {
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {
         if (!properties.autoRun()) {
-            log.info("[DEMO] auto-run disabled - trigger with: curl -X POST {}/api/demo/run", endpoints.baseUrl());
+            log.info("[DEMO] auto-run disabled - open the simulator at {}/ or trigger with: curl -X POST {}/api/demo/run",
+                    endpoints.baseUrl(), endpoints.baseUrl());
             return;
         }
         DemoReport report = runAll();
+        if (!properties.exitAfterRun()) {
+            log.info("[DEMO] Visual simulator: open {}/ in a browser", endpoints.baseUrl());
+        }
         if (properties.exitAfterRun()) {
             int code = report.success() ? 0 : 1;
             System.exit(SpringApplication.exit(context, () -> code));
@@ -68,17 +76,32 @@ public class DemoSimulationRunner {
         return lastReport;
     }
 
-    public synchronized DemoReport runAll() {
+    public DemoReport runAll() {
+        return runAll(properties.userGoal());
+    }
+
+    /** Runs every scenario in a new session for the given user goal. */
+    public DemoReport runAll(String userGoal) {
+        return run(userGoal, EnumSet.allOf(Channel.class));
+    }
+
+    /**
+     * Runs only the scenarios for the given channels (in their usual order) in a new session. Login and
+     * planning always run first. A flow run on its own simply lacks facts an earlier flow would have added,
+     * and its handler falls back (for example A2A books dinner on the planned date instead of the ticket date).
+     */
+    public synchronized DemoReport run(String userGoal, Set<Channel> channels) {
         long start = System.currentTimeMillis();
         String bootstrapTrace = TraceContext.newTraceId();
         List<ScenarioResult> results = new ArrayList<>();
+        List<DemoScenario> selected = scenarios.stream().filter(s -> channels.contains(s.channel())).toList();
         AgentSession session;
         List<AgentIntent> plan;
 
         try (var t = TraceContext.begin(bootstrapTrace, null);
              var r = TraceContext.route("demo-runner", MuseAtlasIdentity.SHORT_NAME, PoppyPhase.DEMO)) {
-            header();
-            session = agent.openSession(properties.userGoal());
+            header(userGoal, selected);
+            session = agent.openSession(userGoal);
         }
         session.addTrace(bootstrapTrace);
 
@@ -90,10 +113,10 @@ public class DemoSimulationRunner {
             plan = agent.plan(session);
         } catch (RuntimeException e) {
             PoppyLog.of(log, PoppyPhase.DEMO).cause(e).error("Bootstrap failed: {}", e.getMessage());
-            return finish(session, bootstrapTrace, results, start);
+            return finish(session, bootstrapTrace, results, selected.size(), start);
         }
 
-        for (DemoScenario scenario : scenarios) {
+        for (DemoScenario scenario : selected) {
             AgentIntent intent = plan.stream().filter(i -> i.channel() == scenario.channel()).findFirst().orElseThrow();
             String traceId = TraceContext.newTraceId();
             session.addTrace(traceId);
@@ -102,11 +125,12 @@ public class DemoSimulationRunner {
                 results.add(scenario.run(agent, session, intent));
             }
         }
-        return finish(session, bootstrapTrace, results, start);
+        return finish(session, bootstrapTrace, results, selected.size(), start);
     }
 
-    private DemoReport finish(AgentSession session, String bootstrapTrace, List<ScenarioResult> results, long start) {
-        boolean success = results.size() == scenarios.size() && results.stream().allMatch(ScenarioResult::success);
+    private DemoReport finish(AgentSession session, String bootstrapTrace, List<ScenarioResult> results,
+                              int expected, long start) {
+        boolean success = results.size() == expected && results.stream().allMatch(ScenarioResult::success);
         List<ScenarioResult> counted = results.stream().map(r -> new ScenarioResult(r.order(), r.name(), r.channel(),
                 r.traceId(), r.success(), r.durationMs(), r.summary(), r.steps(), r.data(), r.error(),
                 recorder.events(r.traceId()).size())).toList();
@@ -124,11 +148,14 @@ public class DemoSimulationRunner {
         }
     }
 
-    private void header() {
+    private void header(String userGoal, List<DemoScenario> selected) {
         line("╔════════════════════════════════════════════════════════════════════════╗");
         line("║  MUSE ATLAS · POPPY 1.0 (Personal Agent Protocol) end-to-end simulation ║");
         line("╚════════════════════════════════════════════════════════════════════════╝");
-        line("User goal : \"" + properties.userGoal() + "\"");
+        line("User goal : \"" + userGoal + "\"");
+        if (selected.size() < scenarios.size()) {
+            line("Flows     : " + selected.stream().map(s -> s.channel().name()).toList() + " only");
+        }
         line("Systems   : muse-atlas · poppy-idp · atlas-knowledge-mcp · lisbon-museums.example · orion-concierge");
         line("Endpoint  : " + endpoints.baseUrl() + "   JSON trace log: logs/poppy-trace.jsonl");
     }

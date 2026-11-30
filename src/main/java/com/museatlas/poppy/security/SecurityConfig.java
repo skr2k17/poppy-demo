@@ -42,6 +42,8 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                         // Demo control & trace inspection API (local demo only)
                         .requestMatchers("/api/**").permitAll()
+                        // Visual simulator UI (static files)
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/ui/**").permitAll()
                         // Website: public reads, authenticated agent interaction
                         .requestMatchers(HttpMethod.GET, "/sites/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/sites/lisbon-museums/reserve").hasAuthority("SCOPE_" + WEB_INTERACT)

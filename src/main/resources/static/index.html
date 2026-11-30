@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Muse Atlas Simulator</title>
+  <meta name="description" content="Step through Muse Atlas's POPPY 1.0 run: sign-in, MCP, website and agent-to-agent flows.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%234f46e5'/%3E%3Cpath d='M16 6l4 10-4 10-4-10z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="ui/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14"/><path d="M16 6l4 10-4 10-4-10z"/></svg>
+    <div>
+      <h1>Muse Atlas Simulator</h1>
+      <p>POPPY 1.0 · watch a personal agent sign in, use an MCP server, book on a website and delegate to another agent</p>
+    </div>
+  </div>
+  <span id="server" class="status-pill" role="status">Connecting…</span>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="Simulations" id="tabs"></nav>
+
+<main id="panel" role="tabpanel">
+  <div id="notice" class="notice" role="alert" hidden></div>
+
+  <section class="flow-intro" id="flow-intro" aria-live="polite">
+    <h2 id="flow-title"></h2>
+    <p id="flow-blurb"></p>
+  </section>
+
+  <section class="card goal" aria-labelledby="goal-label">
+    <label id="goal-label" for="goal">What should Muse Atlas do?</label>
+    <div class="goal-row">
+      <textarea id="goal" rows="2" maxlength="300" spellcheck="false"></textarea>
+      <button id="run" class="btn primary" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        <span id="run-label">Run simulation</span>
+      </button>
+    </div>
+    <div class="presets" id="presets" aria-label="Example goals"></div>
+    <p class="hint">Each run makes real HTTP calls between the local systems, then replays the recorded trace here.
+      Every run starts with the user signing in. The museum site and restaurants only cover Lisbon, so change
+      the month or the number of days.</p>
+  </section>
+
+  <ol class="stages" id="stages" aria-label="Progress"></ol>
+
+  <section class="card player" aria-label="Playback">
+    <div class="controls">
+      <button class="icon-btn" id="restart" type="button" title="Back to the start" aria-label="Back to the start">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+      <button class="icon-btn" id="back" type="button" title="Previous step (←)" aria-label="Previous step">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5v14L6 12z"/></svg></button>
+      <button class="btn play" id="play" type="button" aria-label="Play">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+        <span class="play-label">Play</span>
+      </button>
+      <button class="icon-btn" id="step" type="button" title="Next step (→)" aria-label="Next step">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14l9-7z"/></svg></button>
+      <button class="icon-btn" id="end" type="button" title="Show everything" aria-label="Show everything">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+      <label class="speed">Speed
+        <select id="speed">
+          <option value="320">Slow</option>
+          <option value="130" selected>Normal</option>
+          <option value="45">Fast</option>
+        </select>
+      </label>
+      <div class="progress" aria-hidden="true"><div id="bar"></div></div>
+      <span id="counter" class="counter">0 / 0</span>
+    </div>
+    <div class="filters" role="group" aria-label="Show steps for">
+      <span class="filters-label">Show</span>
+      <span id="chips" class="chips"></span>
+      <label class="toggle"><input type="checkbox" id="narration"> Narration</label>
+      <span class="keys">Space play/pause · ← → step</span>
+    </div>
+  </section>
+
+  <div class="workspace">
+    <section class="card timeline" aria-label="Call timeline">
+      <div class="lanes-head" id="lanes-head"></div>
+      <div class="rows" id="rows"></div>
+      <div class="empty" id="empty">Press <strong>Play</strong> to replay the last run step by step, or run a new one.</div>
+    </section>
+
+    <aside class="side">
+      <section class="card inspector" id="inspector" aria-live="polite"></section>
+      <section class="card">
+        <h2>Session state</h2>
+        <ol class="states" id="states"></ol>
+      </section>
+      <section class="card">
+        <h2>Tokens <span class="count" id="wallet-count"></span></h2>
+        <p class="sub">One narrow token per system, each naming the user (sub) and the agent (act).</p>
+        <ul class="wallet" id="wallet"></ul>
+      </section>
+      <section class="card">
+        <h2>Context memory <span class="count" id="memory-count"></span></h2>
+        <p class="sub">What Muse Atlas has learned, and where each fact came from.</p>
+        <ul class="memory" id="memory"></ul>
+      </section>
+    </aside>
+  </div>
+
+  <section class="results" id="results" aria-label="Trip results"></section>
+</main>
+
+<script src="ui/app.js"></script>
+</body>
+</html>

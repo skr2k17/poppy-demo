@@ -70,7 +70,44 @@ The first run downloads Maven and the dependencies, which takes a minute or two.
 4. **The server keeps running** so you can inspect it. Open a second terminal (repeat step 1.2 there)
    for the steps in section 2.
 
-### 1.4 Other ways to run
+### 1.4 Open the visual simulator
+
+With the server running, open **http://localhost:8080/** in a browser. There is one tab per simulation:
+
+| Tab | Link | Runs | Lanes shown |
+|-----|------|------|-------------|
+| **Full journey** | `/#all` | login, then MCP → website → A2A in one session | all six systems |
+| **MCP tools** | `/#mcp` | login, then the MCP flow only | Muse Atlas, IdP, MCP server |
+| **Web browsing** | `/#web` | login, then the website flow only | Muse Atlas, IdP, website |
+| **Agent → Agent** | `/#a2a` | login, then the A2A flow only | Muse Atlas, IdP, Orion, Orion's backend |
+
+- **Run** sends your goal to the tab's endpoint and replays the recorded trace step by step. Each tab
+  keeps its own last run, so you can switch between them and compare.
+- **Step cards:** the full journey shows one card per flow. The single-flow tabs break their flow into
+  its own steps, for example *Handshake → Delegate → Track & collect* for A2A. Click a card to jump to it.
+- **The timeline** has one row per logged event and one lane per system. A solid arrow is a request, a
+  dashed arrow is its response, and a dot is something a system did internally.
+- **Click a row** to see what that step means, its raw log line and its structured fields.
+- **The side panels** show the session state machine, the tokens issued so far, and context memory with
+  where each fact came from.
+- **Controls:** play, pause and step, or use the keyboard (Space, ←, →, and ← → on the tabs). The
+  filters show only the categories that apply to the current tab.
+
+A flow run on its own misses facts the earlier flows would have found, and falls back. The website books
+the default 10:00 slot without MCP preferences. A2A books dinner on the planned date in Baixa without a
+museum ticket. The museum site and restaurants only cover Lisbon, so vary the month or the number of days.
+
+The page is plain HTML, CSS and JavaScript in `src/main/resources/static/`, with no build step and no
+external downloads.
+
+| Endpoint | Runs |
+|----------|------|
+| `POST /api/demo/run` | all three flows in one session |
+| `POST /api/demo/run/{flow}` | one flow only: `mcp`, `web` or `a2a` (400 for anything else) |
+
+Both take an optional body, `{"goal": "…"}`, up to 300 characters.
+
+### 1.5 Other ways to run
 
 ```bash
 # Run once and exit (exit code 0 = all scenarios passed). Useful in CI.
@@ -93,17 +130,17 @@ curl -s -X POST localhost:8080/api/demo/run | jq
 ./mvnw test
 ```
 
-### 1.5 Stop
+### 1.6 Stop
 
 Press `Ctrl+C` in the terminal running the server.
 
-### 1.6 Troubleshooting
+### 1.7 Troubleshooting
 
 | Symptom | Cause and fix |
 |---------|---------------|
 | `Muse Atlas POPPY demo needs JDK 21+, but Maven is running on the JDK at …` | `JAVA_HOME` points to an older JDK. Redo step 1.2. |
 | `UnsupportedClassVersionError … class file version 65.0 … up to 61.0` | Same cause: classes were built for Java 21 but launched on Java 17. Redo step 1.2. |
-| `Port 8080 was already in use` | Add `--server.port=9090` (see 1.4) and use that port in the commands below. |
+| `Port 8080 was already in use` | Add `--server.port=9090` (see 1.5) and use that port in the commands below. |
 | `/usr/libexec/java_home -v 21` finds nothing | Homebrew JDKs aren't registered with macOS. Use the full path from step 1.2, or register it: `sudo ln -sfn /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk /Library/Java/JavaVirtualMachines/openjdk-21.jdk` |
 
 ---
@@ -305,6 +342,7 @@ curl -s -X POST localhost:8080/api/demo/run | jq '{success, scenarios: [.scenari
 | `GET /api/traces/{traceId}?system=orion-concierge` | Filter by system (as source or target) |
 | `GET /api/sessions` / `GET /api/sessions/{id}` | Session state, transition history, negotiated capabilities, token audiences, context memory with sources |
 | `POST /api/demo/run` / `GET /api/demo/report` | Re-run all scenarios in a new session / fetch the last report |
+| `POST /api/demo/run/{flow}` | Run one flow (`mcp`, `web` or `a2a`) after login, in a new session |
 
 These endpoints return exactly the events that went to the console and the JSON file.
 
@@ -414,7 +452,7 @@ prefix and the structured fields. Logback then sends it to the console, the JSON
 
 | Log line | Code |
 |----------|------|
-| Header box, `▶ BOOTSTRAP …` | `simulation/DemoSimulationRunner.runAll` (started by `onReady` when the app is ready, or by `POST /api/demo/run` via `DemoController.run`) |
+| Header box, `▶ BOOTSTRAP …` | `simulation/DemoSimulationRunner.run` (started by `onReady` when the app is ready, or by `POST /api/demo/run[/{flow}]` via `DemoController`) |
 | `▶ SCENARIO n …` banner and numbered narrative | `simulation/DemoScenario.run` → `banner`; the narrative text comes from each subclass (`AgentToMcpScenario`, `AgentToWebsiteScenario`, `AgentToAgentScenario`) |
 | `[AGENT-ROUTER] Routing intent-n …` | `DemoScenario.run` → `core/MuseAtlasAgent.dispatch` → `core/MessageRouter.route`, which calls the channel's `ChannelHandler.handle` |
 | `✔ Scenario n … PASSED` | `DemoScenario.run`, after checking `expectedContext()` is in session memory |
