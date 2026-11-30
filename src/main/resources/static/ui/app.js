@@ -26,8 +26,61 @@
     [/\.mcp\.client\.McpSamplingCallbackController$/, "muse-atlas"],
   ];
 
-  const BOOT_STEP = { title: "Sign in & plan", desc: "OIDC login with PKCE, goal → intents", stage: "BOOT", domain: "auth" };
-  const DONE_STEP = { title: "Session closed", desc: "Session completed, report written", stage: "DONE", domain: "core" };
+  /*
+   * Logical steps. Each stage (one recorded trace) is split into a few steps, each owning the phases that start it.
+   * Events of other phases (token checks, state changes, capability negotiation) join the step they happen in.
+   * Steps only move forward, so a step is always one contiguous run of events.
+   */
+  const STAGES = {
+    BOOT: {
+      title: "Sign in & plan", desc: "OIDC login with PKCE, goal → intents", domain: "auth",
+      groups: [
+        { id: "signin", title: "Sign in", desc: "OIDC login with PKCE, delegation grant", domain: "auth",
+          phases: ["AUTH_AUTHORIZE", "AUTH_TOKEN_ISSUE", "AUTH_TOKEN_VERIFY"] },
+        { id: "plan", title: "Plan the trip", desc: "Goal → one intent per channel", domain: "core", phases: ["AGENT_PLAN"] },
+      ],
+    },
+    MCP: {
+      title: "Agent → MCP", desc: "Weather, events and an itinerary", domain: "mcp",
+      groups: [
+        { id: "token", title: "Get an MCP token", desc: "Token exchange, MCP scopes only", domain: "auth", phases: ["AUTH_TOKEN_EXCHANGE"] },
+        { id: "open", title: "Open the session", desc: "initialize, agree capabilities", domain: "mcp", phases: ["MCP_INITIALIZE"] },
+        { id: "discover", title: "Discover", desc: "Tools, user data, prompt template", domain: "mcp",
+          phases: ["MCP_TOOL_DISCOVERY", "MCP_RESOURCE_READ", "MCP_PROMPT_GET"] },
+        { id: "tools", title: "Call tools", desc: "Weather, events, itinerary", domain: "mcp", phases: ["MCP_TOOL_EXEC"] },
+        { id: "sampling", title: "Sampling", desc: "Server asks Muse Atlas's model", domain: "mcp", phases: ["MCP_SAMPLING"] },
+        { id: "close", title: "Close", desc: "End the MCP session", domain: "mcp", phases: ["MCP_SHUTDOWN"] },
+      ],
+    },
+    WEB: {
+      title: "Agent → Website", desc: "Pick a museum, book a ticket", domain: "web",
+      groups: [
+        { id: "token", title: "Get a site token", desc: "Token exchange, web scopes only", domain: "auth", phases: ["AUTH_TOKEN_EXCHANGE"] },
+        { id: "rules", title: "Read the rules", desc: "poppy-agent.json, robots.txt", domain: "web", phases: ["WEB_POLICY_CHECK"] },
+        { id: "browse", title: "Browse & extract", desc: "Fetch pages, parse JSON-LD", domain: "web",
+          phases: ["WEB_BROWSE_FETCH", "WEB_DOM_EXTRACT", "WEB_NAVIGATE"] },
+        { id: "choose", title: "Choose a museum", desc: "Compare ratings", domain: "web", phases: ["WEB_METADATA_INGEST"] },
+        { id: "book", title: "Book a ticket", desc: "Fill and submit the form", domain: "web", phases: ["WEB_INTERACT"] },
+      ],
+    },
+    A2A: {
+      title: "Agent → Agent", desc: "Delegate dinner to Orion", domain: "a2a",
+      groups: [
+        { id: "discover", title: "Discover Orion", desc: "Agent card, capabilities", domain: "a2a", phases: ["A2A_DISCOVERY"] },
+        { id: "token", title: "Get an A2A token", desc: "Token exchange, act claim", domain: "auth", phases: ["AUTH_TOKEN_EXCHANGE"] },
+        { id: "handshake", title: "Handshake", desc: "X25519 keys, shared secret", domain: "a2a", phases: ["A2A_HANDSHAKE"] },
+        { id: "delegate", title: "Delegate", desc: "Encrypted task, minimal data", domain: "a2a", phases: ["A2A_TASK_DELEGATE"] },
+        { id: "track", title: "Track & collect", desc: "Poll status, get result", domain: "a2a", phases: ["A2A_TASK_STATUS", "A2A_TASK_RESULT"] },
+        { id: "close", title: "Close", desc: "Discard the channel key", domain: "a2a", phases: ["A2A_CLOSE"] },
+      ],
+    },
+    DONE: {
+      title: "Wrap up", desc: "Session completed, report written", domain: "core",
+      groups: [{ id: "report", title: "Session closed", desc: "Session completed, report written", domain: "core", phases: [] }],
+    },
+  };
+  // Phases that announce what comes next, so they join the following step rather than the one before.
+  const FORWARD_PHASES = new Set(["INTENT_ROUTING", "SESSION_STATE", "DEMO"]);
 
   const FLOWS = {
     all: {
@@ -42,13 +95,8 @@
       lanes: Object.keys(ALL_LANES),
       chips: ["auth", "mcp", "web", "a2a", "core"],
       results: ["MCP", "WEB", "A2A"],
-      steps: [
-        BOOT_STEP,
-        { title: "Agent → MCP", desc: "Weather, events and an itinerary", stage: "MCP", domain: "mcp" },
-        { title: "Agent → Website", desc: "Pick a museum, book a ticket", stage: "WEB", domain: "web" },
-        { title: "Agent → Agent", desc: "Delegate dinner to Orion", stage: "A2A", domain: "a2a" },
-        { title: "Trip ready", desc: "Session completed, report written", stage: "DONE", domain: "core" },
-      ],
+      stages: ["BOOT", "MCP", "WEB", "A2A", "DONE"],
+      stageCards: true, // the progress cards show whole flows; the timeline still groups by logical step
     },
     mcp: {
       tab: "MCP tools",
@@ -63,16 +111,7 @@
       lanes: ["muse-atlas", "poppy-idp", "atlas-knowledge-mcp"],
       chips: ["auth", "mcp", "core"],
       results: ["MCP"],
-      steps: [
-        BOOT_STEP,
-        { title: "Get an MCP token", desc: "Token exchange, MCP scopes only", phases: ["AUTH_TOKEN_EXCHANGE"], domain: "auth" },
-        { title: "Open the session", desc: "initialize, agree capabilities", phases: ["MCP_INITIALIZE", "CAPABILITY_NEGOTIATION"], domain: "mcp" },
-        { title: "Discover", desc: "Tools, user data, prompt template", phases: ["MCP_TOOL_DISCOVERY", "MCP_RESOURCE_READ", "MCP_PROMPT_GET"], domain: "mcp" },
-        { title: "Call tools", desc: "Weather, events, itinerary", phases: ["MCP_TOOL_EXEC"], domain: "mcp" },
-        { title: "Sampling", desc: "Server asks Muse Atlas's model", phases: ["MCP_SAMPLING"], domain: "mcp" },
-        { title: "Close", desc: "End the MCP session", phases: ["MCP_SHUTDOWN"], domain: "mcp" },
-        DONE_STEP,
-      ],
+      stages: ["BOOT", "MCP", "DONE"],
     },
     web: {
       tab: "Web browsing",
@@ -88,15 +127,7 @@
       lanes: ["muse-atlas", "poppy-idp", "lisbon-museums.example"],
       chips: ["auth", "web", "core"],
       results: ["WEB"],
-      steps: [
-        BOOT_STEP,
-        { title: "Get a site token", desc: "Token exchange, web scopes only", phases: ["AUTH_TOKEN_EXCHANGE"], domain: "auth" },
-        { title: "Read the rules", desc: "poppy-agent.json, robots.txt", phases: ["WEB_POLICY_CHECK", "CAPABILITY_NEGOTIATION"], domain: "web" },
-        { title: "Browse & extract", desc: "Fetch pages, parse JSON-LD", phases: ["WEB_BROWSE_FETCH", "WEB_DOM_EXTRACT", "WEB_NAVIGATE"], domain: "web" },
-        { title: "Choose a museum", desc: "Compare ratings", phases: ["WEB_METADATA_INGEST"], domain: "web" },
-        { title: "Book a ticket", desc: "Fill and submit the form", phases: ["WEB_INTERACT"], domain: "web" },
-        DONE_STEP,
-      ],
+      stages: ["BOOT", "WEB", "DONE"],
     },
     a2a: {
       tab: "Agent → Agent",
@@ -112,16 +143,7 @@
       lanes: ["muse-atlas", "poppy-idp", "orion-concierge", "orion-booking-backend"],
       chips: ["auth", "a2a", "core"],
       results: ["A2A"],
-      steps: [
-        BOOT_STEP,
-        { title: "Discover Orion", desc: "Agent card, capabilities", phases: ["A2A_DISCOVERY", "CAPABILITY_NEGOTIATION"], domain: "a2a" },
-        { title: "Get an A2A token", desc: "Token exchange, act claim", phases: ["AUTH_TOKEN_EXCHANGE"], domain: "auth" },
-        { title: "Handshake", desc: "X25519 keys, shared secret", phases: ["A2A_HANDSHAKE"], domain: "a2a" },
-        { title: "Delegate", desc: "Encrypted task, minimal data", phases: ["A2A_TASK_DELEGATE"], domain: "a2a" },
-        { title: "Track & collect", desc: "Poll status, get result", phases: ["A2A_TASK_STATUS", "A2A_TASK_RESULT"], domain: "a2a" },
-        { title: "Close", desc: "Discard the channel key", phases: ["A2A_CLOSE"], domain: "a2a" },
-        DONE_STEP,
-      ],
+      stages: ["BOOT", "A2A", "DONE"],
     },
   };
   const FLOW_KEYS = ["all", "mcp", "web", "a2a"];
@@ -174,6 +196,10 @@
     report: null, session: null, events: [], stageRanges: {}, cursor: 0, selected: null, t0: 0,
     seenWallet: new Set(), seenMemory: new Set(),
     exchanges: new Map(), exchangeList: [], // recorded HTTP exchanges for this run, by id and by start time
+    stages: [], groups: [], // the run split into stages and logical steps (see STAGES)
+    focus: null,            // { type: "group" | "stage", index }: the one step being studied, or null for the whole run
+    open: new Map(),        // logical step key → expanded, for steps the user opened or closed by hand
+    focusOpen: new Map(),   // the same while a focus is on; focused steps start open and this resets with the focus
   });
   const views = Object.fromEntries(FLOW_KEYS.map((k) => [k, emptyView()]));
   const ui = {
@@ -183,6 +209,9 @@
     narration: false,
     running: false,
     httpTab: "request", // which part of the HTTP call the inspector shows: request | response | cookies
+    autoCollapse: true, // only the step being played is open, unless the user opened others
+    pauseEach: false,   // playback stops at the end of every logical step
+    pendingFocus: null, // a step key from the URL, applied once its run has loaded
   };
   const flow = () => FLOWS[ui.tab];
   const view = () => views[ui.tab];
@@ -249,8 +278,7 @@
   }
 
   function visible(e) {
-    if (e.noise) return false;
-    if (e.banner) return true;
+    if (e.noise || e.banner) return false; // scenario banners are replaced by the stage headings
     if (e.narration) return ui.narration;
     return ui.domains.has(e.domain);
   }
@@ -307,13 +335,18 @@
     raw.sort((a, b) => a._ts - b._ts); // Array.prototype.sort is stable: same-ms events keep log order
     const events = raw.map(enrich);
 
-    // The bootstrap trace also carries the closing report lines: those belong to the final step.
-    let lastScenario = -1;
-    events.forEach((e, i) => { if (stageOfTrace[e.traceId] !== "BOOT") lastScenario = i; });
+    // The bootstrap trace also carries the closing lines (session COMPLETED, the report): those belong to the
+    // final stage. Split where the last scenario starts, not where it ends: its closing narration can share a
+    // millisecond with the COMPLETED line and sort after it.
+    const scenarioStart = {};
+    events.forEach((e, i) => {
+      if (stageOfTrace[e.traceId] !== "BOOT" && !(e.traceId in scenarioStart)) scenarioStart[e.traceId] = i;
+    });
+    const lastScenarioStart = Math.max(-1, ...Object.values(scenarioStart));
     const ranges = {};
     events.forEach((e, i) => {
       let stage = stageOfTrace[e.traceId] || "BOOT";
-      if (stage === "BOOT" && lastScenario >= 0 && i > lastScenario) stage = "DONE";
+      if (stage === "BOOT" && lastScenarioStart >= 0 && i > lastScenarioStart) stage = "DONE";
       e.stage = stage;
       if (!ranges[stage]) ranges[stage] = { first: i, last: i };
       ranges[stage].last = i;
@@ -321,8 +354,69 @@
 
     views[tab] = Object.assign(emptyView(), {
       report, session, events, stageRanges: ranges, t0: events.length ? events[0].ts : 0,
-      exchanges, exchangeList,
+      exchanges, exchangeList, ...buildGroups(tab, events, ranges),
     });
+  }
+
+  /**
+   * Splits each stage into its logical steps (STAGES[stage].groups) and sets e.group on every event.
+   * - An event whose phase starts a step moves to that step; steps never move backwards, so a late event of an
+   *   earlier phase (a tool call finishing after sampling) stays where it is.
+   * - An event logged while one of the current step's calls is still in flight (the peer's own progress during a
+   *   delegate call) does not move on, unless it starts a new request itself.
+   * - Other events join the current step, or the next one for phases that announce what follows (FORWARD_PHASES).
+   */
+  function buildGroups(tab, events, ranges) {
+    const stages = [], groups = [];
+    FLOWS[tab].stages.forEach((sk, si) => {
+      if (!ranges[sk]) return;
+      const def = STAGES[sk];
+      const st = { key: sk, no: si + 1, title: def.title, desc: def.desc, domain: def.domain,
+        first: ranges[sk].first, last: ranges[sk].last, groups: [] };
+      const base = groups.length;
+      def.groups.forEach((gd, gi) => {
+        st.groups.push(groups.length);
+        groups.push({ key: `${sk}.${gd.id}`, stage: stages.length, label: `${st.no}.${gi + 1}`, title: gd.title,
+          desc: gd.desc, domain: gd.domain, first: -1, last: -1, calls: new Set() });
+      });
+      stages.push(st);
+      const anchor = (phase) => def.groups.findIndex((gd) => gd.phases.includes(phase));
+      const put = (i, local) => {
+        const g = groups[base + local];
+        events[i].group = base + local;
+        if (g.first < 0) g.first = i;
+        g.last = i;
+      };
+      const callStep = new Map(); // exchange id → step it started in
+      let cur = -1, pending = [];
+      for (let i = st.first; i <= st.last; i++) {
+        const e = events[i];
+        if (e.stage !== sk) continue;
+        let target = -1;
+        const a = anchor(e.phase);
+        if (a >= 0) {
+          target = Math.max(a, cur);
+          const inFlight = e.exchangeId && callStep.get(e.exchangeId) === cur;
+          if (target > cur && cur >= 0 && inFlight && e.kind !== "req") target = cur;
+        } else if (!pending.length && !FORWARD_PHASES.has(e.phase) && cur >= 0) {
+          target = cur;
+        }
+        if (target < 0) { pending.push(i); continue; }
+        pending.forEach((p) => put(p, target));
+        pending = [];
+        put(i, target);
+        cur = target;
+        if (e.exchangeId && !callStep.has(e.exchangeId)) callStep.set(e.exchangeId, cur);
+      }
+      pending.forEach((p) => put(p, Math.max(cur, 0)));
+    });
+    const counted = new Set();
+    events.forEach((e) => {
+      if (!e.exchangeId || e.group === undefined || counted.has(e.exchangeId)) return;
+      counted.add(e.exchangeId);
+      groups[e.group].calls.add(e.exchangeId);
+    });
+    return { stages, groups };
   }
 
   async function runSimulation() {
@@ -344,7 +438,9 @@
         body: JSON.stringify(goal ? { goal } : {}),
       });
       setServer(true, "Server connected");
+      const was = focusKey(views[tab]);
       await loadReport(tab, report);
+      if (was) applyFocusKey(views[tab], was, false);
       renderTabs();
       if (ui.tab === tab) { reportNotice(); renderAll(); play(); }
     } catch (err) {
@@ -372,7 +468,7 @@
     if (!FLOWS[tab]) tab = "all";
     pause();
     ui.tab = tab;
-    if (location.hash !== `#${tab}`) history.replaceState(null, "", `#${tab}`);
+    updateHash();
     const f = flow();
     ui.domains = new Set(f.chips);
     document.title = tab === "all" ? "Muse Atlas Simulator" : `${f.tab} · Muse Atlas Simulator`;
@@ -439,41 +535,61 @@
 
   // ------------------------------------------------------------------ playback
 
+  /** Playback range: the focused step or stage, or the whole run. Events before lo stay revealed but hidden. */
+  function bounds() {
+    const v = view();
+    const r = focusRange(v);
+    return r ? { lo: r.first, hi: r.last + 1 } : { lo: 0, hi: v.events.length };
+  }
+
   function stepForward() {
     const v = view();
-    const n = v.events.length;
-    if (v.cursor >= n) return false;
+    const { hi } = bounds();
+    if (v.cursor >= hi) return false;
     const from = v.cursor;
-    while (v.cursor < n) {
+    while (v.cursor < hi) {
       v.cursor++;
       if (visible(v.events[v.cursor - 1])) break;
     }
     appendRows(from, v.cursor);
     renderPanels();
-    return v.cursor < n;
+    return v.cursor < hi;
   }
 
   function stepBack() {
     const v = view();
+    const { lo } = bounds();
     pause();
-    while (v.cursor > 0) {
+    while (v.cursor > lo) {
       v.cursor--;
-      if (v.cursor === 0 || visible(v.events[v.cursor - 1])) break;
+      if (v.cursor === lo || visible(v.events[v.cursor - 1])) break;
     }
     v.selected = null;
     renderAll();
   }
 
+  /** True when the last revealed event ends its logical step (for "pause after each step"). */
+  function atStepEnd() {
+    const v = view();
+    const e = v.cursor ? v.events[v.cursor - 1] : null;
+    if (!e || e.group === undefined) return false;
+    const g = v.groups[e.group];
+    for (let i = v.cursor; i <= g.last; i++) if (visible(v.events[i])) return false;
+    return true;
+  }
+
   function play() {
     const v = view();
     if (!v.events.length) return;
-    if (v.cursor >= v.events.length) { v.cursor = 0; v.selected = null; renderAll(); }
+    const { lo, hi } = bounds();
+    if (v.cursor >= hi || v.cursor < lo) { v.cursor = lo; v.selected = null; renderAll(); }
     const btn = $("#play");
     btn.classList.add("playing");
     btn.setAttribute("aria-label", "Pause");
     btn.querySelector(".play-label").textContent = "Pause";
     const tick = () => {
       if (!stepForward()) { pause(); return; }
+      if (ui.pauseEach && atStepEnd()) { pause(); return; }
       ui.timer = setTimeout(tick, Number($("#speed").value));
     };
     clearTimeout(ui.timer);
@@ -488,7 +604,8 @@
     const btn = $("#play");
     btn.classList.remove("playing");
     btn.setAttribute("aria-label", "Play");
-    btn.querySelector(".play-label").textContent = v.events.length && v.cursor >= v.events.length ? "Replay" : "Play";
+    const { hi } = bounds();
+    btn.querySelector(".play-label").textContent = v.events.length && v.cursor >= hi ? "Replay" : "Play";
   }
 
   const isPlaying = () => ui.timer !== null;
@@ -496,9 +613,87 @@
   function jumpTo(cursor) {
     const v = view();
     pause();
-    v.cursor = Math.max(0, Math.min(cursor, v.events.length));
+    const { lo, hi } = bounds();
+    v.cursor = Math.max(lo, Math.min(cursor, hi));
     v.selected = null;
+    reopenCurrent();
     renderAll();
+  }
+
+  /**
+   * Previous / next logical step. While focused, moves the focus to the neighbouring step (or stage).
+   * Otherwise reveals the whole next step (finishing the current one first), or goes back to the end of the
+   * step before the current one.
+   */
+  function stepNav(dir) {
+    const v = view();
+    if (!v.events.length) return;
+    pause();
+    if (v.focus) {
+      const list = v.focus.type === "stage" ? v.stages : v.groups;
+      for (let i = v.focus.index + dir; i >= 0 && i < list.length; i += dir) {
+        if (list[i].first >= 0 && (v.focus.type === "stage" || groupShown(i))) { setFocus({ type: v.focus.type, index: i }); return; }
+      }
+      return;
+    }
+    const order = v.groups.map((g, i) => i).filter((i) => v.groups[i].first >= 0 && groupShown(i));
+    const cg = currentGroup();
+    if (dir > 0) {
+      let target = cg !== undefined && v.cursor <= v.groups[cg].last ? cg : order.find((i) => v.groups[i].first >= v.cursor);
+      if (target === undefined) target = order[order.length - 1];
+      if (target !== undefined) jumpTo(v.groups[target].last + 1);
+    } else {
+      const k = cg === undefined ? -1 : order.indexOf(cg);
+      jumpTo(k > 0 ? v.groups[order[k - 1]].last + 1 : 0);
+    }
+    scrollToCurrent(true);
+  }
+
+  // ------------------------------------------------------------------ focus (pin one logical step)
+
+  const focusTarget = (v) => (v.focus ? (v.focus.type === "stage" ? v.stages : v.groups)[v.focus.index] : null);
+  function focusRange(v) {
+    const t = focusTarget(v);
+    return t && t.first >= 0 ? { first: t.first, last: t.last } : null;
+  }
+  const focusKey = (v) => { const t = focusTarget(v); return t ? t.key : null; };
+  const inFocusGroup = (v, gi) => !v.focus
+    || (v.focus.type === "group" ? v.focus.index === gi : v.groups[gi].stage === v.focus.index);
+
+  /** Focus a step (or toggle it off if it is already focused) and show it complete, ready to replay. */
+  function setFocus(f) {
+    const v = view();
+    pause();
+    if (f && v.focus && v.focus.type === f.type && v.focus.index === f.index) f = null;
+    const target = f && (f.type === "stage" ? v.stages : v.groups)[f.index];
+    v.focus = target && target.first >= 0 ? f : null;
+    v.selected = null;
+    v.focusOpen.clear();
+    if (v.focus) v.cursor = target.last + 1;
+    updateHash();
+    renderAll();
+    const rows = $("#rows");
+    rows.style.scrollBehavior = "auto";
+    if (v.focus) rows.scrollTop = 0; else scrollToCurrent(true);
+    rows.style.scrollBehavior = "";
+  }
+
+  /** Focus by key ("MCP" or "MCP.sampling"); without `render` it only sets the state of a view not on screen. */
+  function applyFocusKey(v, key, render) {
+    const gi = v.groups.findIndex((g) => g.key === key);
+    const si = v.stages.findIndex((st) => st.key === key);
+    const f = gi >= 0 ? { type: "group", index: gi } : si >= 0 ? { type: "stage", index: si } : null;
+    if (!f) return false;
+    if (render) { v.focus = null; setFocus(f); return true; }
+    v.focus = f;
+    v.focusOpen.clear();
+    return true;
+  }
+
+  function updateHash() {
+    const key = focusKey(view());
+    const hash = `#${ui.tab}${key ? "/" + key : ""}`;
+    if (location.hash !== hash) history.replaceState(null, "", hash);
   }
 
   // ------------------------------------------------------------------ timeline rendering
@@ -557,59 +752,303 @@
     return row;
   }
 
+  // ------------------------------------------------------------------ logical steps in the timeline
+
+  const ICON_CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6-1.4-1.4L12.2 12 7.6 7.4z"/></svg>';
+  const ICON_PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>';
+  const STATUS_LABEL = { waiting: "Waiting", running: "Running", passed: "Done", failed: "Failed", skipped: "Not reached" };
+
+  /** The logical step of the last revealed event: the one being played. */
+  function currentGroup() {
+    const v = view();
+    for (let i = v.cursor - 1; i >= 0; i--) if (visible(v.events[i])) return v.events[i].group;
+    return v.cursor ? v.events[v.cursor - 1].group : undefined;
+  }
+
+  function groupEvents(gi, upTo) {
+    const v = view();
+    const g = v.groups[gi];
+    const out = [];
+    if (g.first < 0) return out;
+    for (let i = g.first; i <= Math.min(g.last, upTo); i++) {
+      const e = v.events[i];
+      if (e.group === gi && visible(e)) out.push(e);
+    }
+    return out;
+  }
+  /** A step is listed unless the filters hide every one of its events. */
+  const groupShown = (gi) => view().groups[gi].first < 0 || groupEvents(gi, Infinity).length > 0;
+
+  function isOpen(gi) {
+    const v = view();
+    const key = v.groups[gi].key;
+    if (v.focus && inFocusGroup(v, gi)) return v.focusOpen.has(key) ? v.focusOpen.get(key) : true;
+    if (v.open.has(key)) return v.open.get(key);
+    return !ui.autoCollapse || gi === currentGroup();
+  }
+  const openState = (v) => (v.focus ? v.focusOpen : v.open);
+  /** The step that playback or navigation just reached opens again, even if it was closed by hand earlier. */
+  function reopenCurrent() {
+    const v = view();
+    const gi = currentGroup();
+    if (gi !== undefined) openState(v).delete(v.groups[gi].key);
+  }
+
+  function statusOf(item, isStage) {
+    const v = view();
+    const done = v.events.length > 0 && v.cursor >= v.events.length;
+    if (!item || item.first < 0) return done ? "skipped" : "waiting";
+    if (v.cursor > item.last) {
+      if (isStage && ["MCP", "WEB", "A2A"].includes(item.key)) {
+        const sc = v.report.scenarios.find((x) => x.channel === item.key);
+        return sc && !sc.success ? "failed" : "passed";
+      }
+      if (isStage && item.key === "DONE") return v.report.success ? "passed" : "failed";
+      for (let i = item.first; i <= item.last; i++) if (v.events[i].level === "ERROR") return "failed";
+      return "passed";
+    }
+    return v.cursor > item.first ? "running" : "waiting";
+  }
+
+  function statePill(status) {
+    const pill = el("span", "state");
+    pill.append(el("span", "dot"), document.createTextNode(STATUS_LABEL[status]));
+    return pill;
+  }
+
+  function groupFacts(gi) {
+    const v = view();
+    const g = v.groups[gi];
+    if (g.first < 0) return { text: "", rejected: 0 };
+    const all = groupEvents(gi, Infinity);
+    const shown = groupEvents(gi, v.cursor - 1).length;
+    const ms = v.events[g.last].ts - v.events[g.first].ts;
+    const rejected = all.filter((e) => e.failed).length;
+    const count = shown > 0 && shown < all.length ? `${shown} / ${all.length}` : `${all.length}`;
+    const calls = g.calls.size;
+    return { text: `${count} event${all.length === 1 ? "" : "s"} · ${calls} call${calls === 1 ? "" : "s"} · ${ms} ms`, rejected };
+  }
+
+  function groupHead(gi) {
+    const v = view();
+    const g = v.groups[gi];
+    const open = isOpen(gi);
+    const status = statusOf(g, false);
+    const head = el("div", "g-head");
+    head.dataset.status = status;
+    const toggle = el("button", "g-toggle");
+    toggle.type = "button";
+    toggle.dataset.action = "toggle";
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-controls", `g-body-${gi}`);
+    toggle.insertAdjacentHTML("beforeend", ICON_CHEV);
+    toggle.append(el("span", "g-no", g.label), el("span", "g-title", g.title), el("span", "g-desc", g.desc));
+    const facts = groupFacts(gi);
+    const meta = el("span", "g-meta");
+    meta.append(statePill(status));
+    if (facts.rejected) meta.append(el("span", "g-rej", `${facts.rejected} rejected`));
+    if (facts.text) meta.append(el("span", "g-facts", facts.text));
+    const focused = v.focus && v.focus.type === "group" && v.focus.index === gi;
+    const pin = el("button", "g-pin");
+    pin.type = "button";
+    pin.dataset.action = "focus";
+    pin.disabled = g.first < 0;
+    pin.setAttribute("aria-pressed", String(!!focused));
+    pin.setAttribute("aria-label", focused ? `Stop focusing on ${g.title}` : `Focus on ${g.label} ${g.title}`);
+    pin.title = focused ? "Show all steps" : "Focus on this step";
+    pin.insertAdjacentHTML("beforeend", ICON_PIN);
+    head.append(toggle, meta, pin);
+    return head;
+  }
+
+  function stageHead(si) {
+    const v = view();
+    const st = v.stages[si];
+    const status = statusOf(st, true);
+    const head = el("div", `stage-head d-${st.domain}`);
+    head.dataset.status = status;
+    head.dataset.s = si;
+    const sc = v.report && v.report.scenarios.find((x) => x.channel === st.key);
+    head.append(el("span", "s-no", String(st.no)), el("span", "s-title", st.title), statePill(status),
+      el("span", "s-meta", `${st.groups.length} step${st.groups.length === 1 ? "" : "s"}${sc ? ` · ${sc.durationMs} ms` : ""}`));
+    const focused = v.focus && v.focus.type === "stage" && v.focus.index === si;
+    const pin = el("button", "g-pin");
+    pin.type = "button";
+    pin.dataset.action = "focus-stage";
+    pin.setAttribute("aria-pressed", String(!!focused));
+    pin.setAttribute("aria-label", focused ? `Stop focusing on ${st.title}` : `Focus on ${st.title}`);
+    pin.title = focused ? "Show all steps" : "Focus on this flow";
+    pin.insertAdjacentHTML("beforeend", ICON_PIN);
+    head.append(pin);
+    return head;
+  }
+
+  function groupBody(gi, animateFrom) {
+    const v = view();
+    const body = el("div", "g-body");
+    body.id = `g-body-${gi}`;
+    const evs = groupEvents(gi, v.cursor - 1);
+    if (!evs.length) {
+      body.append(el("p", "g-empty", v.groups[gi].first < 0 ? "This step did not run." : "Not reached yet. Press Play, or the focus pin to see it complete."));
+    }
+    evs.forEach((e) => body.append(makeRow(e, e.idx >= animateFrom)));
+    return body;
+  }
+
+  function groupBox(gi, animateFrom) {
+    const v = view();
+    const g = v.groups[gi];
+    const box = el("section", `group d-${g.domain}${gi === currentGroup() ? " is-current" : ""}`);
+    box.dataset.g = gi;
+    box.setAttribute("aria-label", `Step ${g.label}: ${g.title}`);
+    box.append(groupHead(gi));
+    if (isOpen(gi)) box.append(groupBody(gi, animateFrom));
+    return box;
+  }
+
   function markCurrent() {
+    const v = view();
     const rows = $("#rows");
     rows.querySelectorAll(".row.current").forEach((r) => r.classList.remove("current"));
-    const last = rows.querySelector("button.row:last-of-type");
-    if (last) last.classList.add("current");
+    for (let i = v.cursor - 1; i >= bounds().lo && i >= 0; i--) {
+      if (!visible(v.events[i])) continue;
+      const row = rows.querySelector(`button.row[data-idx="${i}"]`);
+      if (row) row.classList.add("current");
+      break;
+    }
+  }
+
+  /** Keeps the row being played (or its collapsed step) inside the scrolling timeline. */
+  function scrollToCurrent(instant) {
+    const rows = $("#rows");
+    const target = rows.querySelector(".row.current") || rows.querySelector(".group.is-current");
+    if (!target) return;
+    const top = target.offsetTop, bottom = top + target.offsetHeight;
+    if (instant) rows.style.scrollBehavior = "auto";
+    if (top < rows.scrollTop + 8) rows.scrollTop = Math.max(0, top - 48);
+    else if (bottom > rows.scrollTop + rows.clientHeight - 8) rows.scrollTop = bottom - rows.clientHeight + 24;
+    if (instant) rows.style.scrollBehavior = "";
   }
 
   function setEmpty() {
     const v = view();
     const empty = $("#empty");
-    empty.hidden = v.cursor > 0;
-    empty.replaceChildren();
-    if (v.events.length) {
-      empty.append("Press ", el("strong", null, "Play"), " to replay this run step by step, or run it again.");
+    empty.hidden = v.events.length > 0;
+    empty.replaceChildren("No run yet for this tab. Press ", el("strong", null, flow().runLabel), ".");
+  }
+
+  function renderTools() {
+    const v = view();
+    const box = $("#tl-tools");
+    box.replaceChildren();
+    box.hidden = !v.events.length;
+    if (!v.events.length) return;
+    const info = el("div", "tl-info");
+    const t = focusTarget(v);
+    const btn = (label, action, title) => {
+      const b = el("button", "btn small", label);
+      b.type = "button";
+      b.dataset.action = action;
+      if (title) b.title = title;
+      return b;
+    };
+    if (t) {
+      const isStage = v.focus.type === "stage";
+      const tag = el("span", `g-no d-${t.domain}`, isStage ? String(t.no) : t.label);
+      info.classList.add("focused");
+      info.append(el("span", "pin-mark", "Focused on"), tag, el("strong", null, t.title));
+      box.append(info, btn("‹ Previous", "focus-prev", "Previous step (Shift+←)"),
+        btn("Next ›", "focus-next", "Next step (Shift+→)"), btn("Show all steps", "unfocus"));
     } else {
-      empty.append("No run yet for this tab. Press ", el("strong", null, flow().runLabel), ".");
+      const shown = v.groups.filter((g, i) => groupShown(i)).length;
+      info.append(el("strong", null, `${shown} steps`), document.createTextNode(` in ${v.stages.length} stages · click a step to open it, `),
+        el("span", "pin-hint", "the pin to focus on it"));
+      box.append(info);
     }
+    const right = el("div", "tl-right");
+    right.append(btn("Expand all", "expand-all"), btn("Collapse all", "collapse-all"));
+    const auto = el("label", "toggle");
+    const cb = el("input");
+    cb.type = "checkbox";
+    cb.checked = ui.autoCollapse;
+    cb.dataset.action = "auto";
+    auto.append(cb, document.createTextNode(" Open only the playing step"));
+    const pe = el("label", "toggle");
+    const cb2 = el("input");
+    cb2.type = "checkbox";
+    cb2.checked = ui.pauseEach;
+    cb2.dataset.action = "pause-each";
+    pe.append(cb2, document.createTextNode(" Pause after each step"));
+    right.append(auto, pe);
+    box.append(right);
   }
 
-  function appendRows(from, to) {
+  /** Rebuilds the timeline: stage headings, then each logical step with its rows when open. */
+  function renderRows(animateFrom = Infinity) {
     const v = view();
     const rows = $("#rows");
-    const nearBottom = rows.scrollHeight - rows.scrollTop - rows.clientHeight < 80;
-    for (let i = from; i < to; i++) {
-      const e = v.events[i];
-      if (visible(e)) rows.append(makeRow(e, true));
-    }
-    markCurrent();
-    setEmpty();
-    if (nearBottom || isPlaying()) rows.scrollTop = rows.scrollHeight;
-  }
-
-  function renderRows() {
-    const v = view();
-    const rows = $("#rows");
+    const active = document.activeElement;
+    const keep = active && rows.contains(active) && active.dataset.action
+      ? { action: active.dataset.action, g: (active.closest(".group") || {}).dataset?.g, s: (active.closest(".stage-head") || {}).dataset?.s }
+      : null;
+    renderTools();
     rows.replaceChildren();
     const frag = document.createDocumentFragment();
-    for (let i = 0; i < v.cursor; i++) {
-      const e = v.events[i];
-      if (visible(e)) frag.append(makeRow(e, false));
-    }
+    v.stages.forEach((st, si) => {
+      if (v.focus && v.focus.type === "stage" && v.focus.index !== si) return;
+      const members = st.groups.filter((gi) => inFocusGroup(v, gi) && groupShown(gi));
+      if (!members.length) return;
+      frag.append(stageHead(si));
+      members.forEach((gi) => frag.append(groupBox(gi, animateFrom)));
+    });
     rows.append(frag);
     markCurrent();
     setEmpty();
-    rows.style.scrollBehavior = "auto"; // jumps land immediately; playback keeps the smooth scroll
-    rows.scrollTop = rows.scrollHeight;
-    rows.style.scrollBehavior = "";
+    if (keep) {
+      const sel = keep.g !== undefined ? `.group[data-g="${keep.g}"] [data-action="${keep.action}"]`
+        : keep.s !== undefined ? `.stage-head[data-s="${keep.s}"] [data-action="${keep.action}"]` : null;
+      const again = sel && rows.querySelector(sel);
+      if (again) again.focus({ preventScroll: true });
+    }
+  }
+
+  /** Playback: add the new rows to the open step in place, or rebuild when the playing step changes. */
+  function appendRows(from, to) {
+    const v = view();
+    const rows = $("#rows");
+    const gi = v.events[to - 1].group;
+    if (gi === undefined) { renderRows(from); return; }
+    const prev = from > 0 ? v.events[from - 1].group : undefined;
+    const box = rows.querySelector(`.group[data-g="${gi}"]`);
+    const g = v.groups[gi];
+    if (gi !== prev || !box || to - 1 >= g.last) {
+      if (gi !== prev) reopenCurrent();
+      renderRows(from);
+      scrollToCurrent();
+      return;
+    }
+    const oldHead = box.querySelector(".g-head");
+    const hadFocus = oldHead.contains(document.activeElement) ? document.activeElement.dataset.action : null;
+    const head = groupHead(gi);
+    oldHead.replaceWith(head);
+    if (hadFocus) head.querySelector(`[data-action="${hadFocus}"]`).focus({ preventScroll: true });
+    const body = box.querySelector(".g-body");
+    if (body) {
+      const placeholder = body.querySelector(".g-empty");
+      for (let i = from; i < to; i++) {
+        const e = v.events[i];
+        if (e.group === gi && visible(e)) { if (placeholder) placeholder.remove(); body.append(makeRow(e, true)); }
+      }
+    }
+    markCurrent();
+    scrollToCurrent();
   }
 
   function renderAll() {
     renderRows();
     renderPanels();
     pause();
+    scrollToCurrent(true);
   }
 
   // ------------------------------------------------------------------ panels
@@ -633,64 +1072,61 @@
 
   function renderProgress() {
     const v = view();
-    const vis = v.events.filter(visible);
-    const shown = v.events.slice(0, v.cursor).filter(visible).length;
-    $("#counter").textContent = `${shown} / ${vis.length}`;
-    $("#bar").style.width = v.events.length ? `${(v.cursor / v.events.length) * 100}%` : "0";
-  }
-
-  /** Event index range for a step: a whole trace stage, or the events of given phases inside this flow's trace. */
-  function stepRange(step) {
-    const v = view();
-    if (step.stage) return v.stageRanges[step.stage] || null;
-    let first = -1, last = -1;
-    v.events.forEach((e, i) => {
-      if (e.stage === flow().channel && step.phases.includes(e.phase)) {
-        if (first < 0) first = i;
-        last = i;
-      }
-    });
-    return first < 0 ? null : { first, last };
-  }
-
-  function stepStatus(step, r) {
-    const v = view();
-    const done = v.events.length > 0 && v.cursor >= v.events.length;
-    if (!r) return done ? "skipped" : "waiting";
-    if (v.cursor > r.last) {
-      if (step.stage && ["MCP", "WEB", "A2A"].includes(step.stage)) {
-        const s = v.report.scenarios.find((x) => x.channel === step.stage);
-        return s && !s.success ? "failed" : "passed";
-      }
-      if (step.stage === "DONE") return v.report.success ? "passed" : "failed";
-      for (let i = r.first; i <= r.last; i++) if (v.events[i].level === "ERROR") return "failed";
-      return "passed";
+    const { lo, hi } = bounds();
+    let total = 0, shown = 0;
+    for (let i = lo; i < hi; i++) {
+      if (!visible(v.events[i])) continue;
+      total++;
+      if (i < v.cursor) shown++;
     }
-    if (v.cursor > r.first) return "running";
-    return "waiting";
+    $("#counter").textContent = `${shown} / ${total}${v.focus ? " in step" : ""}`;
+    $("#bar").style.width = hi > lo ? `${((v.cursor - lo) / (hi - lo)) * 100}%` : "0";
   }
 
+  /** Progress cards: whole flows on the full journey, logical steps on a single-flow tab. Click to focus. */
   function renderSteps() {
     const v = view();
+    const f = flow();
     const list = $("#stages");
     list.replaceChildren();
-    flow().steps.forEach((st, i) => {
-      const r = stepRange(st);
-      const status = stepStatus(st, r);
+    const items = [];
+    f.stages.forEach((sk, si) => {
+      const def = STAGES[sk];
+      if (f.stageCards) {
+        const idx = v.stages.findIndex((st) => st.key === sk);
+        items.push({ type: "stage", index: idx, label: String(si + 1), title: def.title, desc: def.desc, domain: def.domain });
+      } else {
+        def.groups.forEach((gd, gi) => {
+          const idx = v.groups.findIndex((g) => g.key === `${sk}.${gd.id}`);
+          items.push({ type: "group", index: idx, label: `${si + 1}.${gi + 1}`, title: gd.title, desc: gd.desc, domain: gd.domain });
+        });
+      }
+    });
+    list.classList.toggle("many", items.length > 6);
+    items.forEach((it) => {
+      const obj = it.index >= 0 ? (it.type === "stage" ? v.stages : v.groups)[it.index] : null;
+      const status = statusOf(obj, it.type === "stage");
+      const focused = !!(v.focus && obj && v.focus.type === it.type && v.focus.index === it.index);
       const li = el("li");
-      const b = el("button", `stage d-${st.domain}`);
+      const b = el("button", `stage d-${it.domain}${focused ? " focused" : ""}`);
       b.type = "button";
       b.dataset.status = status;
-      const label = { waiting: "Waiting", running: "Running", passed: "Done", failed: "Failed", skipped: "Not reached" }[status];
+      b.setAttribute("aria-pressed", String(focused));
       const kicker = el("span", "kicker");
-      const pill = el("span", "state");
-      pill.append(el("span", "dot"), document.createTextNode(label));
-      kicker.append(el("span", null, `Step ${i + 1}`), pill);
-      const scenario = st.stage && v.report && v.report.scenarios.find((s) => s.channel === st.stage);
-      const meta = r ? `${r.last - r.first + 1} events${scenario ? ` · ${scenario.durationMs} ms` : ""}` : "—";
-      b.append(kicker, el("span", "title", st.title), el("span", "desc", st.desc), el("span", "meta", meta));
-      b.title = r ? `Jump to the start of "${st.title}"` : "";
-      b.addEventListener("click", () => { if (r) jumpTo(r.first + 1); });
+      kicker.append(el("span", null, `Step ${it.label}`), statePill(status));
+      let meta = "—";
+      if (obj && obj.first >= 0) {
+        if (it.type === "stage") {
+          const sc = v.report.scenarios.find((s) => s.channel === obj.key);
+          meta = `${obj.groups.length} steps · ${obj.last - obj.first + 1} events${sc ? ` · ${sc.durationMs} ms` : ""}`;
+        } else {
+          meta = groupFacts(it.index).text;
+        }
+      }
+      b.append(kicker, el("span", "title", it.title), el("span", "desc", it.desc), el("span", "meta", meta));
+      b.disabled = !obj || obj.first < 0;
+      b.title = b.disabled ? "" : focused ? "Show all steps again" : `Focus on "${it.title}": show only this step and replay it on its own`;
+      b.addEventListener("click", () => setFocus({ type: it.type, index: it.index }));
       li.append(b);
       list.append(li);
     });
@@ -711,6 +1147,10 @@
     const head = el("div", "head");
     head.append(el("h2", null, v.selected !== null ? "Selected step" : "Current step"), el("span", `tag d-${e.domain}`, e.tag));
     head.append(e.failed ? el("span", "badge bad", "Rejected") : el("span", "badge ok", "OK"));
+    if (e.group !== undefined) {
+      const g = v.groups[e.group];
+      head.append(el("span", `badge step d-${g.domain}`, `Step ${g.label} · ${g.title}`));
+    }
     if (v.selected !== null) {
       const unpin = el("button", "badge plain", "Follow playback");
       unpin.type = "button";
@@ -1076,11 +1516,51 @@
     $("#play").addEventListener("click", () => (isPlaying() ? pause() : play()));
     $("#step").addEventListener("click", () => { pause(); stepForward(); pause(); });
     $("#back").addEventListener("click", stepBack);
+    $("#prev-group").addEventListener("click", () => stepNav(-1));
+    $("#next-group").addEventListener("click", () => stepNav(1));
     $("#restart").addEventListener("click", () => jumpTo(0));
     $("#end").addEventListener("click", () => jumpTo(view().events.length));
+    $("#tl-tools").addEventListener("click", (ev) => {
+      const b = ev.target.closest("button[data-action]");
+      if (!b) return;
+      const v = view();
+      const act = b.dataset.action;
+      if (act === "unfocus") setFocus(null);
+      else if (act === "focus-prev") stepNav(-1);
+      else if (act === "focus-next") stepNav(1);
+      else if (act === "expand-all" || act === "collapse-all") {
+        v.groups.forEach((g) => openState(v).set(g.key, act === "expand-all"));
+        renderRows();
+        scrollToCurrent(true);
+      }
+    });
+    $("#tl-tools").addEventListener("change", (ev) => {
+      const act = ev.target.dataset.action;
+      if (act === "auto") {
+        ui.autoCollapse = ev.target.checked;
+        view().open.clear(); // back to the automatic behaviour for every step
+        view().focusOpen.clear();
+        renderRows();
+        scrollToCurrent(true);
+      } else if (act === "pause-each") ui.pauseEach = ev.target.checked;
+    });
     $("#speed").addEventListener("change", () => { if (isPlaying()) play(); });
     $("#narration").addEventListener("change", (ev) => { ui.narration = ev.target.checked; renderRows(); renderPanels(); });
     $("#rows").addEventListener("click", (ev) => {
+      const action = ev.target.closest("[data-action]");
+      if (action) {
+        const v = view();
+        const gi = Number((action.closest(".group") || {}).dataset?.g);
+        if (action.dataset.action === "toggle") {
+          openState(v).set(v.groups[gi].key, !isOpen(gi));
+          renderRows();
+        } else if (action.dataset.action === "focus") {
+          setFocus({ type: "group", index: gi });
+        } else if (action.dataset.action === "focus-stage") {
+          setFocus({ type: "stage", index: Number(action.closest(".stage-head").dataset.s) });
+        }
+        return;
+      }
       const row = ev.target.closest("button.row");
       if (!row) return;
       const v = view();
@@ -1094,19 +1574,30 @@
       const t = ev.target;
       if (t.closest && t.closest("textarea, input, select, [role=tab]")) return;
       if (ev.key === " " && !(t.closest && t.closest("button"))) { ev.preventDefault(); isPlaying() ? pause() : play(); }
+      else if (ev.key === "Escape" && view().focus) { ev.preventDefault(); setFocus(null); }
+      else if (ev.shiftKey && (ev.key === "ArrowRight" || ev.key === "ArrowLeft")) { ev.preventDefault(); stepNav(ev.key === "ArrowRight" ? 1 : -1); }
       else if (ev.key === "ArrowRight") { ev.preventDefault(); pause(); stepForward(); pause(); }
       else if (ev.key === "ArrowLeft") { ev.preventDefault(); stepBack(); }
     });
     window.addEventListener("hashchange", () => {
-      const tab = location.hash.slice(1);
+      const { tab, key } = parseHash();
       if (FLOWS[tab] && tab !== ui.tab) switchTab(tab);
+      if (key && key !== focusKey(view())) applyFocusKey(view(), key, true);
+      else if (!key && view().focus) setFocus(null);
     });
+  }
+
+  /** "#mcp" or "#mcp/MCP.sampling": a tab, optionally with a focused stage or logical step. */
+  function parseHash() {
+    const [tab, key] = decodeURIComponent(location.hash.slice(1)).split("/");
+    return { tab: FLOWS[tab] ? tab : "all", key: key || null };
   }
 
   async function init() {
     wire();
-    const start = location.hash.slice(1);
-    switchTab(FLOWS[start] ? start : "all");
+    const start = parseHash();
+    ui.pendingFocus = start.key;
+    switchTab(start.tab);
     try {
       const report = await api("/api/demo/report");
       setServer(true, "Server connected");
@@ -1116,6 +1607,10 @@
         if (!$("#goal").dataset.touched && views[tab].session && views[tab].session.goal) {
           $("#goal").value = views[tab].session.goal;
         }
+        if (ui.pendingFocus && tab === ui.tab && applyFocusKey(views[tab], ui.pendingFocus, false)) {
+          views[tab].cursor = focusRange(views[tab]).last + 1;
+        }
+        ui.pendingFocus = null;
         switchTab(ui.tab);
       } else {
         $("#goal").value = PRESETS[0];

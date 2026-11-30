@@ -83,11 +83,37 @@ With the server running, open **http://localhost:8080/** in a browser. There is 
 
 - **Run** sends your goal to the tab's endpoint and replays the recorded trace step by step. Each tab
   keeps its own last run, so you can switch between them and compare.
-- **Step cards:** the full journey shows one card per flow. The single-flow tabs break their flow into
-  its own steps, for example *Handshake → Delegate → Track & collect* for A2A. Click a card to jump to it.
+- **Logical steps.** A run logs about 220 events, so the timeline groups them into numbered steps under
+  each stage. The full journey has 20 steps in 5 stages:
+
+  | Stage | Steps |
+  |-------|-------|
+  | 1 Sign in & plan | 1.1 Sign in · 1.2 Plan the trip |
+  | 2 Agent → MCP | 2.1 Get an MCP token · 2.2 Open the session · 2.3 Discover · 2.4 Call tools · 2.5 Sampling · 2.6 Close |
+  | 3 Agent → Website | 3.1 Get a site token · 3.2 Read the rules · 3.3 Browse & extract · 3.4 Choose a museum · 3.5 Book a ticket |
+  | 4 Agent → Agent | 4.1 Discover Orion · 4.2 Get an A2A token · 4.3 Handshake · 4.4 Delegate · 4.5 Track & collect · 4.6 Close |
+  | 5 Wrap up | 5.1 Session closed |
+
+  A single-flow tab shows stage 1, its own flow as stage 2, and *Wrap up* as stage 3. Each step header shows
+  its status, how many events and HTTP calls it has, how long it took, and how many requests were rejected.
+  - **Expand or collapse** a step by clicking its header. By default only the step being played is open,
+    so earlier steps fold away as playback moves on. Untick *Open only the playing step* to keep them open,
+    or use *Expand all* and *Collapse all*.
+  - **Focus on one step** with its pin, or by clicking its card above the player. The full journey has one
+    card per stage; the single-flow tabs have one card per step. Focus hides everything else and shows the
+    step complete. Play then replays just that step, and *Previous* / *Next* move the focus along. Press
+    Esc or *Show all steps* to leave. A focus is kept in the URL, for example `/#all/MCP.sampling` or
+    `/#web/WEB`, so a link opens straight on that step.
+  - **Step by step:** ⏪ / ⏩ in the player, or Shift+← / Shift+→, jump a whole step at a time. Tick *Pause
+    after each step* to have playback stop at the end of every step.
+
+  Each step is defined by the phases that start it (`STAGES` in `ui/app.js`). Events of other phases, such as
+  token checks, state changes and capability negotiation, join the step they happen in. Steps only move
+  forward, and something one system logs while handling another's call stays with that call, so every step
+  is one unbroken stretch of the run.
 - **The timeline** has one row per logged event and one lane per system. A solid arrow is a request, a
   dashed arrow is its response, and a dot is something a system did internally.
-- **Click a row** to see what that step means, its raw log line, the **HTTP call** behind it and its
+- **Click a row** (an event inside a step) to see what it means, which step it belongs to, its raw log line, the **HTTP call** behind it and its
   structured fields. The HTTP call has three tabs:
   - **Request:** URL, every header, and the body. JSON is pretty-printed and forms are shown as fields.
   - **Response:** status, every header, and the body.
@@ -101,8 +127,9 @@ With the server running, open **http://localhost:8080/** in a browser. There is 
   - it made no call, in which case the most recent call before it is shown
 - **The side panels** show the session state machine, the tokens issued so far, and context memory with
   where each fact came from.
-- **Controls:** play, pause and step, or use the keyboard (Space, ←, →, and ← → on the tabs). The
-  filters show only the categories that apply to the current tab.
+- **Controls:** play and pause, step one event at a time, or jump a whole step. The keyboard works too:
+  Space, ← → for events, Shift+← → for steps, Esc to leave a focus, and ← → on the tabs. The filters show
+  only the categories that apply to the current tab. A step whose events are all filtered out is hidden.
 
 A flow run on its own misses facts the earlier flows would have found, and falls back. The website books
 the default 10:00 slot without MCP preferences. A2A books dinner on the planned date in Baixa without a
